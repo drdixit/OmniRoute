@@ -29,7 +29,10 @@ export async function resolveTaskAwareRoute<B extends object>(
     }
     return { modelStr, body };
   }
-  if (model !== modelStr && !(await canServeAutoRoute(await withoutAlias(model), key))) {
+  const route = await withoutAlias(model);
+  const canServe =
+    model === modelStr || (await canServeAutoRoute(route, key, { ignoreSwitch: route !== model }));
+  if (!canServe) {
     log.info(
       "T05",
       `Task-Aware: detected="${taskType}" → nobody serves ${model}, keeping ${modelStr}`
