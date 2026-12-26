@@ -335,13 +335,13 @@ test("Astra needs a live account and checks the advertised version and effective
     credentials: { astraCatalog: catalog },
   };
   assert.match(validateAstraRequest({ ...request, credentials: {} }, false, null) ?? "", /catalog/);
-  for (const version of ["banana", "0.177", "0.176.9"]) {
+  for (const version of ["banana", "0.177", "0.176.9", "0.176.9-alpha.2", "0.177.0-"]) {
     assert.ok(
       validateAstraRequest({ ...request, clientHeaders: { Version: version } }, false, null),
       version
     );
   }
-  for (const version of ["0.177.0", "0.177.3"]) {
+  for (const version of ["0.177.0", "0.177.3", "0.177.0-alpha.1", "0.180.0-alpha.5.1"]) {
     assert.equal(
       validateAstraRequest({ ...request, clientHeaders: { Version: version } }, false, null),
       null
@@ -379,6 +379,49 @@ test("inventory excludes unsynced accounts and rechecks withdrawal after preflig
   await sync(first.id, legacy);
   await refreshAstraCatalog(credentials, first.id);
   assert.equal(credentials.astraCatalog?.status, "missing-model");
+});
+
+test("a prerelease Codex client keeps Astra accounts in the inventory", async () => {
+  await sync(first.id, row);
+  for (const [version, listed] of [
+    ["0.180.0", true],
+    ["0.180.0-alpha.5.1", true],
+    ["0.176.9-alpha.5.1", false],
+  ] as const) {
+    const inventory = await loadAdvertisedModelsForConnections([first], id, [first], version);
+    assert.equal(inventory.get(first.id)?.has(id) ?? false, listed, version);
+  }
+  await sync(first.id, legacy);
+});
+
+test("a prerelease Codex client reaches Astra and keeps its full version upstream", async (t) => {
+  await sync(first.id, row);
+  const { POST } = await import("../../src/app/api/v1/responses/route.ts");
+  const sent: Array<string | null> = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(new Headers(init?.headers).get("version"));
+    const response = { id: "resp_fixture", object: "response", status: "completed", output: [] };
+    return new Response(
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "5", output_index: 0, content_index: 0 })}\n\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } }
+    );
+  });
+  const send = async (version: string) => {
+    const response = await POST(
+      new Request("http://localhost/api/v1/responses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", version },
+        body: JSON.stringify({ model: "cx/" + id, input: "2+3", stream: true }),
+      })
+    );
+    return { status: response.status, body: await response.text() };
+  };
+  const prerelease = await send("0.180.0-alpha.5.1");
+  assert.equal(prerelease.status, 200, prerelease.body);
+  assert.deepEqual(sent, ["0.180.0-alpha.5.1"]);
+  assert.notEqual((await send("0.176.9-alpha.5.1")).status, 200);
+  assert.equal(sent.length, 1);
+  await sync(first.id, legacy);
 });
 
 test("an account offering max is eligible even when the first account lacks it", async () => {
@@ -581,6 +624,9 @@ test("Astra requires a fresh account, matching plan and compatible connector eve
     "plan-restricted"
   );
   assert.equal(astraAvailability(offer, current, "0.176.1"), "requires-newer-client");
+  assert.equal(astraAvailability(offer, current, "0.176.1-alpha.2"), "requires-newer-client");
+  assert.equal(astraAvailability(offer, current, "0.180.0-alpha.5.1"), "available");
+  assert.equal(astraAvailability(offer, current, "banana"), "invalid-client-version");
   for (const connection of [
     { ...current, isActive: false },
     { ...current, testStatus: "expired" },
