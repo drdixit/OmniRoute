@@ -1,0 +1,1 @@
+- **fix(codex):** GPT-6.3 Astra works again from Codex builds with a prerelease version, such as `0.180.0-alpha.5.1`. Those requests failed with `404 No active credentials for provider: codex` even with a healthy account ([#24240](https://github.com/cheaper-inference/OmniRoute/pull/24240)).
