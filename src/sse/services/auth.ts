@@ -1966,6 +1966,18 @@ export async function getProviderCredentials(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([reason, count]) => `${reason}=${count}`)
         .join(", ");
+      // Before the cooldown hint: waiting does not help a client version that every account refuses.
+      if (options.reportUnavailableModel && excludedConnectionIds.size === 0) {
+        const clientVersionRefusal = await astraClientVersionRefusal(
+          connections,
+          requestedModel,
+          options.codexClientVersion
+        );
+        if (clientVersionRefusal) {
+          invalidateManagedLease(options, "CONNECTION_INELIGIBLE");
+          return { ...MODEL_UNAVAILABLE_SELECTION, clientVersionRefusal };
+        }
+      }
       // Only plan-eligible accounts may contribute to this model's retry/cooldown hint.
       const planEligible = filterCodexPlanEligible(provider, connections, requestedModel);
       const cooldownStates: CooldownInspectionState[] = planEligible.map((connection) => {
@@ -2125,14 +2137,6 @@ export async function getProviderCredentials(
         "AUTH",
         `${provider} | all ${connections.length} accounts unavailable | rejected: ${rejectSummary}`
       );
-      if (options.reportUnavailableModel && excludedConnectionIds.size === 0) {
-        const clientVersionRefusal = await astraClientVersionRefusal(
-          connections.filter((c) => connectionFilterStatus.get(c.id) === "modelNotAdvertised"),
-          requestedModel,
-          options.codexClientVersion
-        );
-        if (clientVersionRefusal) return { ...MODEL_UNAVAILABLE_SELECTION, clientVersionRefusal };
-      }
       return unavailableModelSelection(
         options,
         excludedConnectionIds,

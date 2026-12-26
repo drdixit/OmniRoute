@@ -117,7 +117,8 @@ export async function selectedAstraCatalog(
 
 /**
  * The text for a request that only its Codex client version keeps away from an account, or null.
- * Eligibility checks the version last, so such an account has no other problem.
+ * Eligibility checks the version last, so such an account has no other problem. Cooldowns are
+ * ignored: waiting does not help a refused version, but it does if any account accepts it.
  */
 export async function astraClientVersionRefusal(
   connections: ProviderConnectionView[],
@@ -126,18 +127,26 @@ export async function astraClientVersionRefusal(
 ): Promise<string | null> {
   if (!requestedModel || version === undefined) return null;
   const raw = requestedModel.slice(requestedModel.lastIndexOf("/") + 1);
+  if (!isAstraSlug(raw)) return null;
   const effort = splitCodexGptReasoningSelector(raw)?.effort;
+  let refusal: string | null = null;
   for (const connection of connections) {
-    const { astraCatalog } = await selectedAstraCatalog(connection, requestedModel, version);
-    if (!astraCatalog) continue;
+    if (connection.provider !== "codex") continue;
+    const rows = await getSyncedAvailableModelsForConnection("codex", connection.id);
+    const literal = rows.find((row) => row.id === raw);
+    const model = literal ?? rows.find((row) => row.id === GPT_6_3_ASTRA);
     // A newer client does not add an effort that this account lacks.
-    if (effort && astraCatalog.id !== raw && !astraCatalog.efforts?.includes(effort)) continue;
-    if (astraCatalog.status === "invalid-client-version")
-      return `GPT-6.3 Astra requires a valid Codex client version, but this request uses "${version}". Update the Codex client, or the client version set in OmniRoute.`;
-    if (astraCatalog.status === "requires-newer-client")
-      return `GPT-6.3 Astra requires Codex client ${astraCatalog.minimalClientVersion} or newer, but this request uses ${version}. Update the Codex client, or the client version set in OmniRoute.`;
+    if (effort && !literal && !model?.supportedThinkingEfforts?.includes(effort)) continue;
+    const { syncedModelsAt, providerSpecificData, authType, isActive, testStatus } = connection;
+    const account = { syncedModelsAt, providerSpecificData, authType, isActive, testStatus };
+    const status = astraAvailability(model, account, version);
+    if (status === "available") return null;
+    if (status === "invalid-client-version")
+      refusal ??= `GPT-6.3 Astra requires a valid Codex client version, but this request uses "${version}". Update the Codex client, or the client version set in OmniRoute.`;
+    if (status === "requires-newer-client")
+      refusal ??= `GPT-6.3 Astra requires Codex client ${model?.minimalClientVersion} or newer, but this request uses ${version}. Update the Codex client, or the client version set in OmniRoute.`;
   }
-  return null;
+  return refusal;
 }
 
 /** Only a previously selected account can be rechecked. Never choose another. */

@@ -441,6 +441,25 @@ test("a prerelease Codex client reaches Astra and keeps its full version upstrea
     assert.doesNotMatch(error.message, /credentials/i);
   }
   assert.equal(sent.length, 1);
+  // A cooling account must not hide the refusal: after the wait, the version is still refused.
+  const cooling = await account("cooling");
+  const cool = (row: Record<string, unknown>) =>
+    sync(cooling.id, row).then(() =>
+      updateProviderConnection(cooling.id, {
+        rateLimitedUntil: new Date(Date.now() + 600_000).toISOString(),
+      })
+    );
+  await cool(row);
+  const mixed = await send("0.176.9-alpha.5.1");
+  assert.equal(mixed.status, 400, mixed.body);
+  assert.match(mixed.body, /requires Codex client 0\.177\.0 or newer/);
+  // An account that accepts this version keeps its retry hint.
+  await cool({ ...row, minimal_client_version: "0.176.0" });
+  const wait = await send("0.176.9-alpha.5.1");
+  assert.equal(wait.status, 503, wait.body);
+  assert.ok(JSON.parse(wait.body).error.retry_after > 0, wait.body);
+  assert.equal(sent.length, 1);
+  await updateProviderConnection(cooling.id, { isActive: false });
   // Without an account that offers the model, a newer client would not help.
   await sync(first.id, legacy);
   const missing = await send("0.176.9-alpha.5.1");
@@ -488,12 +507,14 @@ test("discovery keeps a model active for a prerelease client that meets its mini
     );
   for (const [version, reason] of [
     ["0.176.9-alpha.5.1", "requires-newer-client"],
-    ["0.180.0-alpha..1", "invalid-minimal-client-version"],
-  ])
-    assert.deepEqual(
-      reconcile(version).candidateModels.map((model) => model.compatibilityReason),
-      [reason, reason]
-    );
+    // Account selection refuses these two, so Astra must not be listed as usable.
+    ["0.180.0-alpha..1", "invalid-client-version"],
+    ["0.180.0.1", "invalid-client-version"],
+  ]) {
+    const { activeModels, candidateModels } = reconcile(version);
+    assert.equal(candidateModels.find((model) => model.id === id)?.compatibilityReason, reason);
+    assert.ok(!activeModels.some((model) => model.id === id), version);
+  }
 });
 
 test("an account offering max is eligible even when the first account lacks it", async () => {

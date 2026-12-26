@@ -481,20 +481,30 @@ export function reconcileCodexDiscoveryCatalog(
   const activeRemoteModels: CodexDiscoveryModel[] = [];
   const candidateModels: CodexDiscoveryModel[] = [];
   // A prerelease counts as its release here, as it does when an account is selected.
-  const comparableVersion =
-    getCodexVersionTriple(implementedClientVersion) ?? implementedClientVersion;
+  const versionTriple = getCodexVersionTriple(implementedClientVersion);
 
   for (const remoteModel of remoteModels) {
     const compatibility = classifyCodexDiscoveryModel(remoteModel, {
       source: remoteModel.discoverySource || "live",
       mode,
-      implementedClientVersion: comparableVersion,
+      implementedClientVersion: versionTriple ?? implementedClientVersion,
     });
     if (isAstraSlug(remoteModel.id) && remoteModel.discoverySource !== "live") {
       candidateModels.push({
         ...remoteModel,
         discoveryStatus: "candidate",
         compatibilityReason: "account-unverified",
+      });
+    } else if (
+      isAstraSlug(remoteModel.id) &&
+      !versionTriple &&
+      compatibility.status !== "retired"
+    ) {
+      // Account selection refuses this version too, so an active Astra could never be used.
+      candidateModels.push({
+        ...remoteModel,
+        discoveryStatus: "candidate",
+        compatibilityReason: "invalid-client-version",
       });
     } else if (compatibility.status === "active") {
       activeRemoteModels.push({ ...remoteModel, discoveryStatus: "active" });
