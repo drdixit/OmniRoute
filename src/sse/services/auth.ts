@@ -1,5 +1,9 @@
 import { shouldAbortFallbackOnCodeBuddyRestriction } from "@omniroute/open-sse/config/providerErrorRules.ts";
-import { selectedAstraCatalog, refreshAstraCatalog } from "./astraInventory.ts";
+import {
+  astraClientVersionRefusal,
+  selectedAstraCatalog,
+  refreshAstraCatalog,
+} from "./astraInventory.ts";
 import {
   MODEL_UNAVAILABLE_SELECTION,
   type CredentialSelectionOptions,
@@ -2121,6 +2125,14 @@ export async function getProviderCredentials(
         "AUTH",
         `${provider} | all ${connections.length} accounts unavailable | rejected: ${rejectSummary}`
       );
+      if (options.reportUnavailableModel && excludedConnectionIds.size === 0) {
+        const clientVersionRefusal = await astraClientVersionRefusal(
+          connections.filter((c) => connectionFilterStatus.get(c.id) === "modelNotAdvertised"),
+          requestedModel,
+          options.codexClientVersion
+        );
+        if (clientVersionRefusal) return { ...MODEL_UNAVAILABLE_SELECTION, clientVersionRefusal };
+      }
       return unavailableModelSelection(
         options,
         excludedConnectionIds,

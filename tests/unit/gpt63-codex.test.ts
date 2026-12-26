@@ -427,9 +427,73 @@ test("a prerelease Codex client reaches Astra and keeps its full version upstrea
   const prerelease = await send("0.180.0-alpha.5.1");
   assert.equal(prerelease.status, 200, prerelease.body);
   assert.deepEqual(sent, ["0.180.0-alpha.5.1"]);
-  assert.notEqual((await send("0.176.9-alpha.5.1")).status, 200);
+  // A refused version is named in the error. The account is fine, so it is not a credential error.
+  for (const [version, reason] of [
+    ["0.176.9-alpha.5.1", "requires Codex client 0.177.0 or newer"],
+    ["0.180.0-alpha..1", "requires a valid Codex client version"],
+  ]) {
+    const refused = await send(version);
+    assert.equal(refused.status, 400, refused.body);
+    const { error } = JSON.parse(refused.body);
+    assert.equal(error.code, "client_version_unsupported");
+    assert.ok(error.message.includes(reason), error.message);
+    assert.ok(error.message.includes(version), error.message);
+    assert.doesNotMatch(error.message, /credentials/i);
+  }
   assert.equal(sent.length, 1);
+  // Without an account that offers the model, a newer client would not help.
   await sync(first.id, legacy);
+  const missing = await send("0.176.9-alpha.5.1");
+  assert.equal(missing.status, 401, missing.body);
+  assert.match(missing.body, /No active credentials/);
+});
+
+test("a refused client version is reported only when a newer client would help", async () => {
+  const { astraClientVersionRefusal } = await import("../../src/sse/services/astraInventory.ts");
+  const { handleNoCredentials } = await import("../../src/sse/handlers/chatHelpers.ts");
+  const { isRequestScopedUpstreamFailure } =
+    await import("../../open-sse/services/combo/comboPredicates.ts");
+  const old = "0.176.9-alpha.5.1";
+  await sync(first.id, { ...row, supported_reasoning_levels: [{ effort: "low" }] });
+  const refusal = await astraClientVersionRefusal([first], id, old);
+  assert.ok(refusal?.includes("0.177.0 or newer"), String(refusal));
+  assert.equal(await astraClientVersionRefusal([first], id + "-low", old), refusal);
+  assert.equal(await astraClientVersionRefusal([first], id + "-max", old), null);
+  assert.equal(await astraClientVersionRefusal([first], id, "0.177.0-alpha.1"), null);
+  assert.equal(await astraClientVersionRefusal([first], id), null);
+  assert.equal(await astraClientVersionRefusal([first], legacy.slug, old), null);
+  await sync(first.id, { ...row, available_in_plans: ["pro"] });
+  assert.equal(await astraClientVersionRefusal([first], id, old), null);
+  await sync(first.id, legacy);
+
+  // A combo moves on to its next target, and other clients keep the account.
+  const selection = { modelUnavailable: true, clientVersionRefusal: refusal };
+  const leg = handleNoCredentials(selection, null, "codex", id, null, null, [], true);
+  assert.equal(leg.status, 404);
+  const { error } = await leg.json();
+  assert.equal(error.message, refusal);
+  assert.equal(isRequestScopedUpstreamFailure({ code: error.code, status: 404 }), true);
+});
+
+test("discovery keeps a model active for a prerelease client that meets its minimum", () => {
+  const other = { ...legacy, minimal_client_version: "0.177.0" };
+  const reconcile = (version: string) =>
+    discovery.reconcileCodexDiscoveryCatalog(normalize(row, other), fallback, "safe", version);
+  const current = reconcile("0.180.0-alpha.5.1");
+  assert.deepEqual(current.candidateModels, []);
+  for (const slug of [id, legacy.slug])
+    assert.ok(
+      current.activeModels.some((model) => model.id === slug),
+      slug
+    );
+  for (const [version, reason] of [
+    ["0.176.9-alpha.5.1", "requires-newer-client"],
+    ["0.180.0-alpha..1", "invalid-minimal-client-version"],
+  ])
+    assert.deepEqual(
+      reconcile(version).candidateModels.map((model) => model.compatibilityReason),
+      [reason, reason]
+    );
 });
 
 test("an account offering max is eligible even when the first account lacks it", async () => {

@@ -115,6 +115,31 @@ export async function selectedAstraCatalog(
   };
 }
 
+/**
+ * The text for a request that only its Codex client version keeps away from an account, or null.
+ * Eligibility checks the version last, so such an account has no other problem.
+ */
+export async function astraClientVersionRefusal(
+  connections: ProviderConnectionView[],
+  requestedModel: string | null,
+  version?: string
+): Promise<string | null> {
+  if (!requestedModel || version === undefined) return null;
+  const raw = requestedModel.slice(requestedModel.lastIndexOf("/") + 1);
+  const effort = splitCodexGptReasoningSelector(raw)?.effort;
+  for (const connection of connections) {
+    const { astraCatalog } = await selectedAstraCatalog(connection, requestedModel, version);
+    if (!astraCatalog) continue;
+    // A newer client does not add an effort that this account lacks.
+    if (effort && astraCatalog.id !== raw && !astraCatalog.efforts?.includes(effort)) continue;
+    if (astraCatalog.status === "invalid-client-version")
+      return `GPT-6.3 Astra requires a valid Codex client version, but this request uses "${version}". Update the Codex client, or the client version set in OmniRoute.`;
+    if (astraCatalog.status === "requires-newer-client")
+      return `GPT-6.3 Astra requires Codex client ${astraCatalog.minimalClientVersion} or newer, but this request uses ${version}. Update the Codex client, or the client version set in OmniRoute.`;
+  }
+  return null;
+}
+
 /** Only a previously selected account can be rechecked. Never choose another. */
 export async function refreshAstraCatalog(credentials: object, connectionId: string) {
   if (!("astraCatalog" in credentials)) return;
