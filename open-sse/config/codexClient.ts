@@ -437,7 +437,8 @@ export function resolveCodexAdvertisedVersion(
  * not a version. The caller's full version still goes upstream.
  */
 export function getCodexVersionTriple(version: string): string | null {
-  return /^(\d{1,9}\.\d{1,9}\.\d{1,9})(?:-[A-Za-z0-9.-]+)?$/.exec(version)?.[1] ?? null;
+  const pattern = /^(\d{1,9}\.\d{1,9}\.\d{1,9})(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$/;
+  return pattern.exec(version)?.[1] ?? null;
 }
 
 const CODEX_STRICT_TRIPLE_PATTERN = /^\d+\.\d+\.\d+$/;

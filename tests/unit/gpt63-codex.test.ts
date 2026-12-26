@@ -335,7 +335,15 @@ test("Astra needs a live account and checks the advertised version and effective
     credentials: { astraCatalog: catalog },
   };
   assert.match(validateAstraRequest({ ...request, credentials: {} }, false, null) ?? "", /catalog/);
-  for (const version of ["banana", "0.177", "0.176.9", "0.176.9-alpha.2", "0.177.0-"]) {
+  for (const version of [
+    "banana",
+    "0.177",
+    "0.176.9",
+    "0.176.9-alpha.2",
+    "0.177.0-",
+    "0.180.0-.",
+    "0.180.0-alpha..5",
+  ]) {
     assert.ok(
       validateAstraRequest({ ...request, clientHeaders: { Version: version } }, false, null),
       version
