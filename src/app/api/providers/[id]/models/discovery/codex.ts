@@ -20,6 +20,7 @@ import type { DiscoveryFailure } from "@/shared/discovery/degradedCause";
 import {
   classifyCodexDiscoveryModel,
   isCodexDiscoveryModelExcluded,
+  type CodexDiscoveryCompatibilityResult,
   type CodexDiscoveryMode,
   type CodexDiscoverySource,
   type CodexDiscoveryStatus,
@@ -470,6 +471,28 @@ export type CodexDiscoveryCatalogResult = {
   candidateModels: CodexDiscoveryModel[];
 };
 
+/** Shared policy, plus the account evidence and valid client version that Astra needs. */
+function classifyRemoteModel(
+  model: CodexDiscoveryModel,
+  mode: CodexDiscoveryMode,
+  clientVersion: string
+): CodexDiscoveryCompatibilityResult {
+  // A prerelease counts as its release here, as it does when an account is selected.
+  const versionTriple = getCodexVersionTriple(clientVersion);
+  const compatibility = classifyCodexDiscoveryModel(model, {
+    source: model.discoverySource || "live",
+    mode,
+    implementedClientVersion: versionTriple ?? clientVersion,
+  });
+  if (!isAstraSlug(model.id)) return compatibility;
+  if (model.discoverySource !== "live")
+    return { status: "candidate", reason: "account-unverified" };
+  // Account selection refuses this version too, so an active Astra could never be used.
+  if (!versionTriple && compatibility.status !== "retired")
+    return { status: "candidate", reason: "invalid-client-version" };
+  return compatibility;
+}
+
 /** Reconciles remote metadata with the pinned local fallback without auto-trusting it. */
 export function reconcileCodexDiscoveryCatalog(
   remoteModels: CodexDiscoveryModel[],
@@ -480,33 +503,10 @@ export function reconcileCodexDiscoveryCatalog(
 ): CodexDiscoveryCatalogResult {
   const activeRemoteModels: CodexDiscoveryModel[] = [];
   const candidateModels: CodexDiscoveryModel[] = [];
-  // A prerelease counts as its release here, as it does when an account is selected.
-  const versionTriple = getCodexVersionTriple(implementedClientVersion);
 
   for (const remoteModel of remoteModels) {
-    const compatibility = classifyCodexDiscoveryModel(remoteModel, {
-      source: remoteModel.discoverySource || "live",
-      mode,
-      implementedClientVersion: versionTriple ?? implementedClientVersion,
-    });
-    if (isAstraSlug(remoteModel.id) && remoteModel.discoverySource !== "live") {
-      candidateModels.push({
-        ...remoteModel,
-        discoveryStatus: "candidate",
-        compatibilityReason: "account-unverified",
-      });
-    } else if (
-      isAstraSlug(remoteModel.id) &&
-      !versionTriple &&
-      compatibility.status !== "retired"
-    ) {
-      // Account selection refuses this version too, so an active Astra could never be used.
-      candidateModels.push({
-        ...remoteModel,
-        discoveryStatus: "candidate",
-        compatibilityReason: "invalid-client-version",
-      });
-    } else if (compatibility.status === "active") {
+    const compatibility = classifyRemoteModel(remoteModel, mode, implementedClientVersion);
+    if (compatibility.status === "active") {
       activeRemoteModels.push({ ...remoteModel, discoveryStatus: "active" });
     } else if (
       compatibility.status === "candidate" ||
